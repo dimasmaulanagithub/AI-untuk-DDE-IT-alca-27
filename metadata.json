@@ -1,0 +1,6 @@
+{
+  "name": "Gudang Desain — Manajemen Versi Google Drive",
+  "description": "Aplikasi web manajemen versi file desain otomatis yang terintegrasi langsung dengan Google Drive tanpa rename manual, lengkap dengan riwayat revisi, catatan perubahan, perbandingan visual, dan tautan permanen.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
