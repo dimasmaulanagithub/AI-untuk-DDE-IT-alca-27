@@ -47,10 +47,63 @@ export interface BridgeServerStatus {
 
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 
+function isValidClientAppsScriptUrl(rawUrl?: string): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.hostname !== 'script.google.com') return null;
+    if (!parsed.pathname.startsWith('/macros/s/') || !parsed.pathname.endsWith('/exec')) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType || 'application/octet-stream' });
+}
+
+async function callAppsScriptDirectly<T = any>(
+  execUrl: string,
+  payload: Record<string, unknown>,
+  secret?: string
+): Promise<T> {
+  // text/plain avoids CORS preflight on Google Apps Script Web Apps
+  const res = await fetch(execUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({
+      ...payload,
+      ...(secret ? { secret } : {}),
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    throw new Error(data?.error || `Permintaan langsung ke Apps Script gagal (${res.status}).`);
+  }
+  return data as T;
+}
+
 export async function fetchBridgeServerStatus(): Promise<BridgeServerStatus> {
   try {
-    const res = await fetch('/api/bridge/status');
+    const res = await fetch('/api/bridge');
     if (!res.ok) {
+      return {
+        serverConfigured: false,
+        hasServerSecret: false,
+        defaultRootFolderId: '1HQZ1PI2TNm3jqSKz3e2WqMjN7p0vtEXI',
+      };
+    }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
       return {
         serverConfigured: false,
         hasServerSecret: false,
@@ -94,7 +147,17 @@ async function callBridge<T = any>(
       'Ukuran file terlalu besar untuk batas upload hosting gratis (maks ~3,3 MB via Bridge). Kompres file atau gunakan mode Masuk dengan Google untuk file besar.'
     );
   }
-  const data = await res.json().catch(() => ({}));
+  const contentType = res.headers.get('content-type') || '';
+  const isJsonResponse = contentType.includes('application/json');
+
+  // If proxy endpoint is unavailable (404 or non-JSON 5xx) and caller supplied a validated client Apps Script URL, call it directly
+  if ((res.status === 404 || (res.status >= 500 && !isJsonResponse)) && !conn.isServerManaged) {
+    const directUrl = isValidClientAppsScriptUrl(conn.bridgeUrl);
+    if (directUrl) {
+      return callAppsScriptDirectly<T>(directUrl, payload, conn.bridgeSecret);
+    }
+  }
+  const data = isJsonResponse ? await res.json().catch(() => ({})) : {};
   if (!res.ok || data?.error) {
     throw new Error(data?.error || `Permintaan bridge gagal (${res.status}).`);
   }
@@ -524,11 +587,24 @@ export async function clientFetchLatestFileBlob(
   if (conn.mode === 'oauth') {
     return oauthFetchLatestFileBlob(fileId, conn.token);
   }
-  const res = await fetch('/api/bridge/download', {
+  const res = await fetch('/api/bridge?binary=1', {
     method: 'POST',
     headers: buildBridgeHeaders(conn),
-    body: JSON.stringify({ fileId, filename }),
+    body: JSON.stringify({ fileId, filename, responseMode: 'binary' }),
   });
+  const isJsonResponse = (res.headers.get('content-type') || '').includes('application/json');
+  if ((res.status === 404 || (res.status >= 500 && !isJsonResponse)) && !conn.isServerManaged) {
+    const directUrl = isValidClientAppsScriptUrl(conn.bridgeUrl);
+    if (directUrl) {
+      const data = await callAppsScriptDirectly<{ base64?: string; mimeType?: string }>(
+        directUrl,
+        { action: 'downloadFile', fileId },
+        conn.bridgeSecret
+      );
+      if (!data.base64) throw new Error('File tidak dapat diunduh dari Bridge.');
+      return base64ToBlob(data.base64, data.mimeType || 'application/octet-stream');
+    }
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err?.error || 'Gagal mengunduh file dari Bridge.');
@@ -544,11 +620,24 @@ export async function clientFetchRevisionBlob(
   if (conn.mode === 'oauth') {
     return oauthFetchRevisionBlob(fileId, revisionId, conn.token);
   }
-  const res = await fetch('/api/bridge/download', {
+  const res = await fetch('/api/bridge?binary=1', {
     method: 'POST',
     headers: buildBridgeHeaders(conn),
-    body: JSON.stringify({ fileId, revisionId }),
+    body: JSON.stringify({ fileId, revisionId, responseMode: 'binary' }),
   });
+  const isJsonResponse = (res.headers.get('content-type') || '').includes('application/json');
+  if ((res.status === 404 || (res.status >= 500 && !isJsonResponse)) && !conn.isServerManaged) {
+    const directUrl = isValidClientAppsScriptUrl(conn.bridgeUrl);
+    if (directUrl) {
+      const data = await callAppsScriptDirectly<{ base64?: string; mimeType?: string }>(
+        directUrl,
+        { action: 'downloadRevision', fileId, revisionId },
+        conn.bridgeSecret
+      );
+      if (!data.base64) throw new Error('Revisi tidak dapat diunduh dari Bridge.');
+      return base64ToBlob(data.base64, data.mimeType || 'application/octet-stream');
+    }
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err?.error || 'Gagal mengunduh revisi dari Bridge.');
