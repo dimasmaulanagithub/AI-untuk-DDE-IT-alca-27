@@ -9,8 +9,11 @@ export function buildAppsScriptCode(
 
   return `/**
  * Gudang Desain — Google Drive Bridge (Tanpa Login Google untuk Anggota & Desainer)
- * Tempel seluruh kode ini ke https://script.google.com -> Deploy -> New deployment -> Web app
- * Execute as: Me | Who has access: Anyone
+ * 1. Tempel seluruh kode ini ke https://script.google.com (Code.gs) lalu Simpan (Ctrl+S).
+ * 2. Pilih fungsi "authorizeDriveFullAccess" di toolbar atas -> klik Run -> Review permissions -> Allow.
+ *    (Langkah ini wajib agar izin penuh baca & tulis Google Drive aktif, bukan hanya read-only.)
+ * 3. Deploy -> New deployment (atau Manage deployments -> Edit -> New version) -> Web app:
+ *    Execute as: Me | Who has access: Anyone
  */
 
 var DEFAULT_FOLDER_ID = '${safeFolderId}';
@@ -21,9 +24,19 @@ var DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 var FOLDER_MIME = 'application/vnd.google-apps.folder';
 var FILE_FIELDS = 'id,name,mimeType,size,modifiedTime,createdTime,thumbnailLink,webViewLink,webContentLink,iconLink,parents,version,headRevisionId,description,appProperties,lastModifyingUser(displayName,emailAddress,photoLink)';
 
-// Referensi DriveApp memastikan izin Google Drive otomatis diminta saat Anda deploy
-function _ensureDriveScope_() {
-  return DriveApp.getRootFolder().getId();
+/**
+ * Jalankan fungsi ini SEKALI di editor Apps Script (klik Run) agar izin penuh
+ * baca & tulis Google Drive (https://www.googleapis.com/auth/drive) disetujui.
+ */
+function authorizeDriveFullAccess() {
+  var folder = DriveApp.getFolderById(DEFAULT_FOLDER_ID);
+  if (false) {
+    // Referensi DriveApp.createFile & setTrashed memastikan Apps Script meminta izin baca+tulis penuh (bukan drive.readonly)
+    var dummy = DriveApp.createFile('_gudang_desain_scope_check.tmp', '');
+    dummy.setTrashed(true);
+  }
+  Logger.log('Izin baca & tulis penuh Google Drive aktif untuk folder: ' + folder.getName());
+  return folder.getId();
 }
 
 function doGet() {
@@ -290,3 +303,25 @@ function handleGetPermissions(fileId) {
 }
 `;
 }
+
+export function buildAppsScriptManifestJson(): string {
+  return JSON.stringify(
+    {
+      timeZone: 'Asia/Jakarta',
+      dependencies: {},
+      exceptionLogging: 'STACKDRIVER',
+      runtimeVersion: 'V8',
+      webapp: {
+        executeAs: 'USER_DEPLOYING',
+        access: 'ANYONE_ANONYMOUS',
+      },
+      oauthScopes: [
+        'https://www.googleapis.com/auth/drive',
+        'https://www.googleapis.com/auth/script.external_request',
+      ],
+    },
+    null,
+    2
+  );
+}
+

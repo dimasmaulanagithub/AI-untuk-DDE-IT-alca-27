@@ -71,6 +71,14 @@ function base64ToBlob(base64: string, mimeType: string): Blob {
   return new Blob([bytes], { type: mimeType || 'application/octet-stream' });
 }
 
+function formatBridgeError(rawError?: string, fallback: string = 'Permintaan bridge gagal.'): string {
+  const msg = rawError || fallback;
+  if (/insufficient authentication scopes|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(msg)) {
+    return 'Izin Google Apps Script masih read-only. Perbarui Code.gs dari tab Setup Tanpa Login, klik Run pada authorizeDriveFullAccess lalu setujui izin Drive penuh, kemudian Deploy → Manage deployments → Edit → New version → Deploy.';
+  }
+  return msg;
+}
+
 async function callAppsScriptDirectly<T = any>(
   execUrl: string,
   payload: Record<string, unknown>,
@@ -87,7 +95,9 @@ async function callAppsScriptDirectly<T = any>(
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data?.error) {
-    throw new Error(data?.error || `Permintaan langsung ke Apps Script gagal (${res.status}).`);
+    throw new Error(
+      formatBridgeError(data?.error, `Permintaan langsung ke Apps Script gagal (${res.status}).`)
+    );
   }
   return data as T;
 }
@@ -159,7 +169,7 @@ async function callBridge<T = any>(
   }
   const data = isJsonResponse ? await res.json().catch(() => ({})) : {};
   if (!res.ok || data?.error) {
-    throw new Error(data?.error || `Permintaan bridge gagal (${res.status}).`);
+    throw new Error(formatBridgeError(data?.error, `Permintaan bridge gagal (${res.status}).`));
   }
   return data as T;
 }
