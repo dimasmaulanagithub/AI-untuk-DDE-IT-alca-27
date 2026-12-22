@@ -89,6 +89,11 @@ async function callBridge<T = any>(
     headers: buildBridgeHeaders(conn),
     body: JSON.stringify(payload),
   });
+  if (res.status === 413) {
+    throw new Error(
+      'Ukuran file terlalu besar untuk batas upload hosting gratis (maks ~3,3 MB via Bridge). Kompres file atau gunakan mode Masuk dengan Google untuk file besar.'
+    );
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data?.error) {
     throw new Error(data?.error || `Permintaan bridge gagal (${res.status}).`);
